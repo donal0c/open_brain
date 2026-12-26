@@ -1,60 +1,57 @@
 # Open Brain
 
-An MCP server for personal thought capture and semantic retrieval. Captures thoughts, automatically extracts metadata (people, topics, type, action items), generates embeddings, and provides semantic search — all through the MCP protocol.
+Save a decision in plain English. Find it months later by describing the problem, then follow the links back to the notes that informed it.
 
-## Architecture
+I built Open Brain as a [Model Context Protocol (MCP) server](src/index.ts) that combines search by meaning with explicit connections between notes. Search helps when you forget the wording. A link records *why* two thoughts belong together.
 
-- **MCP SDK** (`@modelcontextprotocol/sdk`) with stdio transport
-- **Supabase PostgreSQL** + pgvector for storage and vector similarity search
-- **OpenAI** `text-embedding-3-small` for 1536-dim embeddings
-- **Claude Sonnet 4.6** via AWS Bedrock for metadata extraction and context classification
+## An example with fictional notes
 
-## Tools
+| Step | What you ask your assistant to do |
+| --- | --- |
+| Capture | Save “The hall echoes when the room is empty.” |
+| Decide | Save “Test heavy curtains before buying acoustic panels.” |
+| Connect | Link the second note to the first with `follows_up`. |
+| Recall | Search for “sound problems at the venue” and show the linked decisions. |
 
-| Tool | Description |
-|------|-------------|
-| `capture_thought` | Capture text with parallel embedding generation + metadata extraction. Auto-classifies as work/personal. |
-| `semantic_search` | Meaning-based search using cosine similarity over embeddings. |
-| `list_recent` | Recent thoughts ordered by time. |
-| `search_by_metadata` | Filter by people, topics, type, dates, context (AND logic). |
-| `stats` | Aggregate statistics: totals, breakdowns, top topics/people, activity. |
+## What the server exposes
 
-## Context Classification
+| Task | Tools |
+| --- | --- |
+| Save or revise a note | `capture_thought`, `append_thought`, `update_thought` |
+| Find and read notes | `semantic_search`, `search_by_metadata`, `list_recent`, `get_thought` |
+| Connect notes | `link_thoughts`, `get_linked`, `unlink_thoughts` |
+| Summarise the collection | `stats` |
+| Permanently remove a note | `delete_thought` |
 
-Thoughts are partitioned into `work` and `personal` contexts. You can set context explicitly or let the LLM auto-classify. Anything involving technology, software, engineering, or product development defaults to `work` unless explicitly marked personal.
+You can filter by people, topics, type, dates and context. Set `work` or `personal` explicitly when the distinction matters. Otherwise the classifier infers a label and tends to classify technical notes as work.
+
+## Where the data goes
+
+The server talks to its MCP client over standard input and output. It sends note text to OpenAI for embeddings and to Claude on AWS Bedrock to extract people, topics, note type and action items. Semantic searches send the query to OpenAI for embedding too.
+
+Supabase PostgreSQL stores the original notes, extracted fields and 1,536-dimensional vectors. The [schema](src/db/schema.sql) uses pgvector for similarity search and a separate table for directional links. Work and personal labels are filters within the same database.
 
 ## Setup
 
-### Prerequisites
-
-- Node.js >= 20
-- A Supabase project with pgvector enabled
-- OpenAI API key
-- AWS credentials with Bedrock access
-
-### Install
+You need Node.js 20+, pnpm, a Supabase project with pgvector, an OpenAI API key and AWS credentials with Bedrock access.
 
 ```bash
 pnpm install
 pnpm build
 ```
 
-### Environment Variables
+Use [the environment example](.env.example) as a checklist. Supply these variables to the server process through your environment or a secret manager. The program reads the process environment directly.
 
-Copy `.env.example` to `.env` and fill in your credentials:
-
-```
+```text
 SUPABASE_DB_URL    # PostgreSQL connection string (transaction pooler, port 6543)
 OPENAI_API_KEY     # For text-embedding-3-small
-AWS_REGION         # For Bedrock (e.g., us-east-1)
+AWS_REGION         # Region with access to your Bedrock model
 AWS_ACCESS_KEY_ID
 AWS_SECRET_ACCESS_KEY
-BEDROCK_MODEL_ID   # Optional (default: us.anthropic.claude-sonnet-4-6)
+BEDROCK_MODEL_ID   # Optional, defaults to us.anthropic.claude-sonnet-4-6
 ```
 
-### Database Migration
-
-Run once to create the `thoughts` table, indexes, and trigger:
+With `SUPABASE_DB_URL` set, create the tables, indexes and trigger.
 
 ```bash
 pnpm setup-db
@@ -62,24 +59,10 @@ pnpm setup-db
 
 ### Register with Claude Code
 
+Configure the environment above for the MCP process, then register the compiled entry point using its absolute path.
+
 ```bash
-claude mcp add -s user \
-  -e SUPABASE_DB_URL=your-connection-string \
-  -e OPENAI_API_KEY=your-key \
-  -e AWS_REGION=us-east-1 \
-  -e AWS_ACCESS_KEY_ID=your-key-id \
-  -e AWS_SECRET_ACCESS_KEY=your-secret \
-  open-brain -- node /path/to/open_brain/dist/index.js
+claude mcp add -s user open-brain -- node /path/to/open_brain/dist/index.js
 ```
 
-## Database Schema
-
-Single `thoughts` table with:
-- `raw_text` — the original thought
-- `embedding` — 1536-dim vector (HNSW indexed)
-- `context` — `work`, `personal`, or `unclassified`
-- `people` — text array (GIN indexed)
-- `topics` — text array (GIN indexed)
-- `thought_type` — decision, insight, meeting_note, idea, task, observation, reference, personal_note
-- `action_items` — JSONB array
-- `metadata` — JSONB for extensibility
+Try capturing the fictional notes above and listing recent thoughts before using real data.
